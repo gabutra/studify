@@ -13,6 +13,7 @@ const BUILDER: &str = "You build toy models out of boxes on a stud grid, y is up
 Reply with JSON only: {\"name\":string,\"parts\":[{\"pos\":[x,y,z],\"size\":[w,h,d],\"color\":[r,g,b]}]}. \
 pos is the minimum corner. Use integers, 8 to 60 parts, a recognizable silhouette, eyes facing +z.";
 
+/// Any OpenAI-compatible endpoint: Ollama, LM Studio, llama.cpp, or a hosted API with a key.
 fn chat(api: &Api, system: &str, user: &str) -> Result<String, String> {
     let url = format!("{}/chat/completions", api.url.trim_end_matches('/'));
     let mut req = ureq::post(&url).timeout(Duration::from_secs(300));
@@ -51,4 +52,45 @@ pub fn run(api: Api, request: String, count: usize, on_result: impl Fn(Result<Mo
             });
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{BufRead, BufReader, Read, Write};
+
+    #[test]
+    fn planner_then_workers_against_a_fake_server() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/v1", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let (mut line, mut length) = (String::new(), 0);
+                while reader.read_line(&mut line).unwrap() > 2 {
+                    if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                        length = v.trim().parse().unwrap();
+                    }
+                    line.clear();
+                }
+                let mut body = vec![0; length];
+                reader.read_exact(&mut body).unwrap();
+                let content = if String::from_utf8_lossy(&body).contains("distinct short model ideas") {
+                    r#"["crab","eel"]"#
+                } else {
+                    r#"{"name":"x","parts":[{"pos":[0,0,0],"size":[1,1,1],"color":[1,2,3]}]}"#
+                };
+                let reply = serde_json::json!({"choices":[{"message":{"content":content}}]}).to_string();
+                write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}", reply.len()).unwrap();
+            }
+        });
+        let built = Mutex::new(0);
+        let api = Api { url, model: "m".into(), key: String::new() };
+        run(api, "sea".into(), 2, |r| {
+            r.unwrap();
+            *built.lock().unwrap() += 1;
+        });
+        assert_eq!(*built.lock().unwrap(), 2);
+    }
 }

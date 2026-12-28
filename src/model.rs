@@ -1,5 +1,6 @@
 use serde::Deserialize;
 
+/// A box. `pos` is its minimum corner, in studs, y up.
 #[derive(Deserialize, Debug, Clone)]
 pub struct Part {
     pub pos: [f32; 3],

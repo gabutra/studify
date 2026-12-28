@@ -1,6 +1,7 @@
 use crate::model::Model;
 
 /// Isometric view, one ray per pixel on the CPU. Returns RGBA.
+// shortcut: tests every part for every pixel; add per-part screen bounds if previews get slow.
 pub fn render(model: &Model, size: usize) -> Vec<u8> {
     let mut lo = [f32::MAX; 3];
     let mut hi = [f32::MIN; 3];
