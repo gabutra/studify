@@ -2,42 +2,51 @@
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>StudForge - seamless stud textures</title>
+<title>Studify - design mockup</title>
 <style>
-  body { font: 16px system-ui, sans-serif; max-width: 640px; margin: 2rem auto; padding: 0 1rem; background: #1d1f23; color: #eee; }
-  label { display: flex; justify-content: space-between; margin: .5rem 0; }
-  canvas { display: none; }
-  #tiled { height: 384px; border-radius: 8px; background-size: 128px; }
-  button { font: inherit; padding: .5rem 1rem; margin-top: 1rem; }
+  :root { --bg:#15171c; --card:#1f222a; --line:#2e323d; --text:#eceef2; --dim:#8b92a1; --accent:#5fd068; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px system-ui,sans-serif; background:var(--bg); color:var(--text); display:grid; grid-template-columns:300px 1fr; min-height:100vh; }
+  aside { background:var(--card); border-right:1px solid var(--line); padding:20px; display:flex; flex-direction:column; gap:10px; }
+  h1 { margin:0; color:var(--accent); }
+  label { display:grid; gap:4px; color:var(--dim); }
+  input,textarea,button { font:inherit; color:var(--text); background:var(--bg); border:1px solid var(--line); border-radius:8px; padding:8px; }
+  button { cursor:pointer; }
+  button.primary { background:var(--accent); color:#0d200f; border:0; font-weight:600; }
+  main { padding:20px; }
+  #grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(180px,1fr)); gap:12px; }
+  figure { margin:0; background:var(--card); border:1px solid var(--line); border-radius:12px; padding:12px; text-align:center; }
+  figure div { height:130px; border-radius:8px; background:radial-gradient(circle,#ffffff30 28%,#0002 32%,transparent 34%) 0 0/26px 26px,var(--c); }
+  .note { color:var(--dim); }
+  @media (max-width:640px) { body { grid-template-columns:1fr; } }
 </style>
-<h1>StudForge</h1>
-<p>Seamless stud textures for your Roblox builds.</p>
-<label>Color <input id="color" type="color" value="#4b974b"></label>
-<label>Studs per tile <input id="studs" type="range" min="1" max="8" value="4"></label>
-<label>Relief <input id="relief" type="range" min="0" max="2" step="0.1" value="1"></label>
-<label>Grain <input id="grain" type="range" min="0" max="30" value="6"></label>
-<label>Size <select id="size"><option>256</option><option selected>512</option><option>1024</option></select></label>
-<div id="tiled" role="img" aria-label="Tiled preview"></div>
-<canvas id="out"></canvas>
-<button id="save">Download PNG</button>
-<script type="module">
-import { makeTexture } from './studforge.js';
-const $ = id => document.getElementById(id);
-function render() {
-  const size = +$('size').value;
-  const color = [1, 3, 5].map(i => parseInt($('color').value.slice(i, i + 2), 16));
-  const px = makeTexture({ size, color, studs: +$('studs').value, relief: +$('relief').value, grain: +$('grain').value });
-  $('out').width = $('out').height = size;
-  $('out').getContext('2d').putImageData(new ImageData(px, size, size), 0, 0);
-  $('tiled').style.backgroundImage = `url(${$('out').toDataURL()})`;
+<aside>
+  <h1>Studify</h1>
+  <label>Request <textarea id="req" rows="3">75 pets, deep sea theme</textarea></label>
+  <label>How many <input id="count" type="number" value="12" min="1" max="200"></label>
+  <label>API URL <input value="http://localhost:11434/v1"></label>
+  <label>Model <input value="qwen3:8b"></label>
+  <label>API key (empty for local) <input type="password"></label>
+  <button id="sample">Try one sample</button>
+  <button id="all" class="primary">Generate all</button>
+</aside>
+<main>
+  <p class="note">Design mockup: nothing is generated here. The real app is native Windows (Rust, drawn on the CPU).</p>
+  <div id="grid"></div>
+</main>
+<script>
+const colors = ['#3aa6b9','#e07a5f','#8e7dbe','#f2cc8f','#81b29a','#d65db1'];
+function show(n) {
+  grid.replaceChildren(...Array.from({ length: n }, (_, i) => {
+    const f = document.createElement('figure');
+    const d = document.createElement('div');
+    d.style.setProperty('--c', colors[i % colors.length]);
+    f.append(d, `Pet ${i + 1}`);
+    return f;
+  }));
 }
-for (const el of document.querySelectorAll('input,select')) el.addEventListener('input', render);
-$('save').onclick = () => {
-  const a = document.createElement('a');
-  a.href = $('out').toDataURL();
-  a.download = 'studforge.png';
-  a.click();
-};
-render();
+sample.onclick = () => show(1);
+all.onclick = () => show(Math.min(200, Math.max(1, +count.value || 1)));
+show(6);
 </script>
 </html>
