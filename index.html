@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>StudForge - seamless stud textures</title>
+<style>
+  body { font: 16px system-ui, sans-serif; max-width: 640px; margin: 2rem auto; padding: 0 1rem; background: #1d1f23; color: #eee; }
+  label { display: flex; justify-content: space-between; margin: .5rem 0; }
+  canvas { display: none; }
+  #tiled { height: 384px; border-radius: 8px; background-size: 128px; }
+  button { font: inherit; padding: .5rem 1rem; margin-top: 1rem; }
+</style>
+<h1>StudForge</h1>
+<p>Seamless stud textures for your Roblox builds.</p>
+<label>Color <input id="color" type="color" value="#4b974b"></label>
+<label>Studs per tile <input id="studs" type="range" min="1" max="8" value="4"></label>
+<label>Relief <input id="relief" type="range" min="0" max="2" step="0.1" value="1"></label>
+<label>Grain <input id="grain" type="range" min="0" max="30" value="6"></label>
+<label>Size <select id="size"><option>256</option><option selected>512</option><option>1024</option></select></label>
+<div id="tiled" role="img" aria-label="Tiled preview"></div>
+<canvas id="out"></canvas>
+<button id="save">Download PNG</button>
+<script type="module">
+import { makeTexture } from './studforge.js';
+const $ = id => document.getElementById(id);
+function render() {
+  const size = +$('size').value;
+  const color = [1, 3, 5].map(i => parseInt($('color').value.slice(i, i + 2), 16));
+  const px = makeTexture({ size, color, studs: +$('studs').value, relief: +$('relief').value, grain: +$('grain').value });
+  $('out').width = $('out').height = size;
+  $('out').getContext('2d').putImageData(new ImageData(px, size, size), 0, 0);
+  $('tiled').style.backgroundImage = `url(${$('out').toDataURL()})`;
+}
+for (const el of document.querySelectorAll('input,select')) el.addEventListener('input', render);
+$('save').onclick = () => {
+  const a = document.createElement('a');
+  a.href = $('out').toDataURL();
+  a.download = 'studforge.png';
+  a.click();
+};
+render();
+</script>
+</html>
