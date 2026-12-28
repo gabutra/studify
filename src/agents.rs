@@ -1,3 +1,4 @@
+//! One planner call lists the ideas, then worker threads ("subagents") build them.
 use crate::model::{self, Model};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -28,6 +29,15 @@ fn chat(api: &Api, system: &str, user: &str) -> Result<String, String> {
     reply["choices"][0]["message"]["content"].as_str().map(str::to_owned).ok_or_else(|| "empty reply".into())
 }
 
+/// One retry: the model gets its bad reply and the reason it was refused.
+fn build(api: &Api, user: &str) -> Result<Model, String> {
+    let reply = chat(api, BUILDER, user)?;
+    model::parse(&reply).or_else(|e| {
+        let again = format!("{user}\nYour reply was rejected: {e}\nPrevious reply:\n{reply}\nSend corrected JSON only.");
+        model::parse(&chat(api, BUILDER, &again)?)
+    })
+}
+
 /// Blocking: call it off the UI thread. `on_result` runs once per idea.
 pub fn run(api: Api, request: String, count: usize, on_result: impl Fn(Result<Model, String>) + Send + Sync) {
     let plan = chat(
@@ -47,8 +57,7 @@ pub fn run(api: Api, request: String, count: usize, on_result: impl Fn(Result<Mo
             s.spawn(|| loop {
                 let Some(idea) = queue.lock().unwrap().pop() else { break };
                 let user = format!("Overall request: {request}\nBuild this one: {idea}");
-                let result = chat(&api, BUILDER, &user).and_then(|r| model::parse(&r));
-                on_result(result.map_err(|e| format!("{idea}: {e}")));
+                on_result(build(&api, &user).map_err(|e| format!("{idea}: {e}")));
             });
         }
     });
@@ -76,8 +85,11 @@ mod tests {
                 }
                 let mut body = vec![0; length];
                 reader.read_exact(&mut body).unwrap();
-                let content = if String::from_utf8_lossy(&body).contains("distinct short model ideas") {
+                let body = String::from_utf8_lossy(&body);
+                let content = if body.contains("distinct short model ideas") {
                     r#"["crab","eel"]"#
+                } else if !body.contains("Your reply was rejected") {
+                    "sorry" // every first build fails, so the retry must work
                 } else {
                     r#"{"name":"x","parts":[{"pos":[0,0,0],"size":[1,1,1],"color":[1,2,3]}]}"#
                 };

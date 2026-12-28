@@ -14,6 +14,7 @@ pub struct Model {
     pub parts: Vec<Part>,
 }
 
+/// LLM replies often wrap JSON in prose or code fences: keep the outermost span.
 pub fn json_span(text: &str, open: char, close: char) -> Result<&str, String> {
     match (text.find(open), text.rfind(close)) {
         (Some(a), Some(b)) if a < b => Ok(&text[a..=b]),

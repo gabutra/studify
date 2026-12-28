@@ -9,7 +9,7 @@
 7. Stop the loop after 2026-12-28 12:00 (local), or if push fails twice.
 
 # Backlog
-- [ ] Retry a failed model once, sending the parse error back to the LLM; show failures as cards
+- [x] Retry a failed model once, sending the parse error back to the LLM; show failures as cards
 - [ ] Stop button; progress "12 / 75"; choose how many subagents run at once
 - [ ] Avoid duplicate ideas and top up when the planner returns fewer than asked
 - [ ] Click a card: large view, rotate, delete, regenerate with a note

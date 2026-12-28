@@ -123,7 +123,10 @@ fn main() -> Result<(), slint::PlatformError> {
                             cards_vec.push(card(&m));
                             app.set_status(status.into());
                         }
-                        Err(e) => app.set_status(e.into()),
+                        Err(e) => {
+                            cards_vec.push(Card { title: format!("Failed: {e}").into(), preview: Default::default() });
+                            app.set_status(e.into());
+                        }
                     }
                 });
             });

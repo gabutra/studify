@@ -1,3 +1,4 @@
+//! A Luau script to paste in the Roblox Studio command bar.
 use crate::model::Model;
 
 /// Names come from an LLM: keep only harmless characters.
