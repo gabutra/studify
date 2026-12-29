@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 
+/// `pos` is the minimum corner, not the center. Units are studs, y is up.
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct Part {
     pub pos: [f32; 3],
@@ -11,7 +12,7 @@ pub struct Part {
 #[serde(default)]
 pub struct Model {
     pub name: String,
-    /// "pet" (built by the kit) or "object" (built from `parts` only)
+    /// "pet" gets the kit, anything else is stacked from `parts`
     pub kind: String,
     pub body: String,
     pub accent: String,
@@ -38,6 +39,7 @@ pub fn hex(s: &str, fallback: [u8; 3]) -> [u8; 3] {
     }
 }
 
+/// LLMs can't resist adding "Sure! Here's your JSON". Keep only the braces.
 pub fn json_span(text: &str) -> Option<&str> {
     let (a, b) = (text.find('{')?, text.rfind('}')?);
     (a < b).then(|| &text[a..=b])

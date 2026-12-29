@@ -1,3 +1,4 @@
+//! The pet kit. The model picks the outfit, this file does the sewing.
 use crate::model::{hex, Model};
 
 pub type V = [f32; 3];
@@ -5,8 +6,8 @@ pub type V = [f32; 3];
 pub struct Solid {
     pub faces: Vec<Vec<V>>,
     pub color: [u8; 3],
-    /// stud relief on the faces
     pub studs: bool,
+    /// false for face stickers: a shaded eyeball looks haunted
     pub lit: bool,
 }
 
@@ -19,10 +20,11 @@ fn solid(faces: Vec<Vec<V>>, color: [u8; 3]) -> Solid {
     Solid { faces, color, studs: true, lit: true }
 }
 
-/// Box with chamfered edges: `c` is the chamfer size.
+/// A box with its edges sanded down. `c` is how hard we sanded.
 fn block(center: V, size: V, c: f32, color: [u8; 3]) -> Solid {
     let h = [size[0] / 2.0, size[1] / 2.0, size[2] / 2.0];
     let c = c.min(h[0]).min(h[1]).min(h[2]) * 0.9;
+    // each corner becomes three points, one per face it touches
     let pt = |s: [f32; 3], on: usize| -> V { [0, 1, 2].map(|a| center[a] + s[a] * if a == on { h[a] } else { h[a] - c }) };
     let signs = [-1.0f32, 1.0];
     let ring = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)];
@@ -55,7 +57,6 @@ fn block(center: V, size: V, c: f32, color: [u8; 3]) -> Solid {
     solid(faces, color)
 }
 
-/// Flat shape in the XY plane, extruded from z0 to z1.
 fn prism(pts: &[(f32, f32)], z0: f32, z1: f32, color: [u8; 3]) -> Solid {
     let at = |z: f32| pts.iter().map(|&(x, y)| [x, y, z]).collect::<Vec<V>>();
     let mut faces = vec![at(z0), at(z1)];
@@ -66,6 +67,7 @@ fn prism(pts: &[(f32, f32)], z0: f32, z1: f32, color: [u8; 3]) -> Solid {
     solid(faces, color)
 }
 
+/// Tapered stick from a to b. Horns, tails and spikes are all this stick in disguise.
 fn limb(a: V, b: V, wa: f32, wb: f32, color: [u8; 3]) -> Solid {
     let d = norm(sub(b, a));
     let side = norm(cross(d, if d[1].abs() > 0.9 { [1.0, 0.0, 0.0] } else { [0.0, 1.0, 0.0] }));
@@ -93,7 +95,6 @@ fn oval(cx: f32, cy: f32, rx: f32, ry: f32, z: f32, color: [u8; 3]) -> Solid {
     sticker(&pts, z, color)
 }
 
-/// Drawn on the face: no studs, no lighting.
 fn sticker(pts: &[(f32, f32)], z: f32, color: [u8; 3]) -> Solid {
     let face = pts.iter().map(|&(x, y)| [x, y, z]).collect();
     Solid { faces: vec![face], color, studs: false, lit: false }
@@ -125,7 +126,7 @@ fn pet(m: &Model, out: &mut Vec<Solid>) {
     let accent = hex(&m.accent, [150, 80, 40]);
     let belly = hex(&m.belly, WHITE);
     let iris = hex(&m.eye_color, BLACK);
-    const F: f32 = 1.9; // front of the head
+    const F: f32 = 1.9; // where the head ends and the face begins
 
     out.push(block([0.0, 2.9, 0.0], [4.0, 3.8, 3.8], 0.28, body));
     for x in [-1.25, 1.25] {

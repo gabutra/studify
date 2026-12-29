@@ -1,4 +1,4 @@
-//! The window. Direction: a toy maker's bench, light paper, brick red for the one action.
+//! The window. Warm paper and one brick red, no purple gradients were harmed.
 slint::slint! {
     #[edition = "1.19"]
     import { ScrollView, Palette } from "std-widgets.slint";
@@ -222,7 +222,7 @@ slint::slint! {
                     padding-bottom: 16px;
                     list := ScrollView {
                         content-height: max(self.visible-height, thread.preferred-height);
-                        // keep the newest message in view
+                        // chase the newest message
                         changed content-height => { self.content-y = self.visible-height - self.content-height; }
                         thread := VerticalLayout {
                             width: list.visible-width;
@@ -246,6 +246,7 @@ slint::slint! {
                                 if !msg.user: VerticalLayout {
                                     spacing: 14px; alignment: start;
                                     property <length> room: main.column - 40px;
+                                    // a TextInput only so errors can be copied into a search bar at 2am
                                     if msg.text != "": TextInput {
                                         width: parent.room; text: msg.text; read-only: true; single-line: false; wrap: word-wrap; color: T.ink;
                                         selection-background-color: T.sky; selection-foreground-color: T.ink;
@@ -299,7 +300,6 @@ slint::slint! {
             }
         }
 
-        // large preview of one model
         if root.viewing-msg >= 0 && root.viewing-msg < root.messages.length: Rectangle {
             property <Card> card: root.messages[root.viewing-msg].cards[root.viewing-card];
             property <length> side: min(520px, root.height - 180px);

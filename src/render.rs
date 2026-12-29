@@ -1,13 +1,12 @@
-//! Software rasterizer: z-buffer, square studs, thick outline. No GPU.
+//! A tiny software rasterizer. The GPU has the day off.
 use crate::geo::{cross, dot, norm, sub, Solid, V};
 
-const SS: usize = 2; // supersampling
-const STUD: f32 = 0.64; // stud spacing, in model units
+const SS: usize = 2; // draw twice as big, then shrink: poor man's antialiasing
+const STUD: f32 = 0.64;
 
 pub fn render(solids: &[Solid], size: usize) -> Vec<u8> {
     let n = size * SS;
     let (yaw, pitch) = (24f32.to_radians(), 16f32.to_radians());
-    // camera basis: right, up, toward the viewer
     let right = [yaw.cos(), 0.0, -yaw.sin()];
     let back = [yaw.sin() * pitch.cos(), pitch.sin(), yaw.cos() * pitch.cos()];
     let up = cross(back, right);
@@ -38,6 +37,7 @@ pub fn render(solids: &[Solid], size: usize) -> Vec<u8> {
                 normal = [-normal[0], -normal[1], -normal[2]];
             }
             let shade = if s.lit { 0.66 + 0.4 * dot(normal, light).max(0.0) } else { 1.0 };
+            // studs follow the two axes the face mostly lies on
             let ax = (0..3).max_by(|&a, &b| normal[a].abs().total_cmp(&normal[b].abs())).unwrap();
             let (ua, va) = [(2, 1), (0, 2), (0, 1)][ax];
             for i in 1..f.len() - 1 {
@@ -71,6 +71,7 @@ pub fn render(solids: &[Solid], size: usize) -> Vec<u8> {
                             let fu = (world(ua) / STUD).rem_euclid(1.0);
                             let fv = (world(va) / STUD).rem_euclid(1.0);
                             if (0.22..0.78).contains(&fu) && (0.22..0.78).contains(&fv) {
+                                // fake relief: light top-left, shadow bottom-right. Your eyes do the rest.
                                 if fv > 0.66 || fu < 0.32 {
                                     k *= 1.09;
                                 } else if fv < 0.34 || fu > 0.68 {
@@ -88,7 +89,7 @@ pub fn render(solids: &[Solid], size: usize) -> Vec<u8> {
         }
     }
 
-    // thick dark outline around the silhouette
+    // the chunky outline, aka instant cartoon
     let r = (n as f32 / 85.0).round() as i32;
     let body: Vec<bool> = color.iter().map(|c| c[3] != 0).collect();
     for y in 0..n as i32 {

@@ -33,18 +33,20 @@ struct SavedMsg {
 #[derive(Serialize, Deserialize, Default)]
 struct Chat {
     title: String,
-    /// what the LLM sees, order blocks included
+    /// what the LLM remembers, order blocks and all
     history: Vec<(bool, String)>,
+    /// what you see. Pictures aren't stored, we just draw them again
     shown: Vec<SavedMsg>,
 }
 
-/// Newest chat first. `current == None` is an empty, not yet saved chat.
+/// `current == None` is a blank chat: it only exists once you say something.
 #[derive(Default)]
 struct State {
     chats: Vec<Chat>,
     current: Option<usize>,
     messages: Rc<VecModel<Msg>>,
     titles: Rc<VecModel<slint::SharedString>>,
+    /// demo mode keeps its hands off your real chats
     read_only: bool,
 }
 
@@ -62,6 +64,7 @@ fn output_dir() -> PathBuf {
     std::env::var_os("USERPROFILE").map_or_else(|| ".".into(), PathBuf::from).join("Documents").join("Studify")
 }
 
+/// Start numbering after what's already on disk. Nobody likes a vanished dragon.
 fn last_saved() -> usize {
     let entries = std::fs::read_dir(output_dir()).into_iter().flatten().flatten();
     entries.filter_map(|e| e.file_name().to_string_lossy().split(' ').next()?.parse().ok()).max().unwrap_or(0)
@@ -99,7 +102,6 @@ impl State {
         &mut self.chats[i]
     }
 
-    /// Adds a message to the current chat and returns its row.
     fn say(&mut self, user: bool, text: &str) -> usize {
         let chat = self.chat();
         if chat.title.is_empty() {
@@ -139,7 +141,7 @@ impl State {
     }
 }
 
-/// Runs on the UI thread, and only if the work was not stopped or left behind.
+/// Back to the UI thread. If you hit Stop or left the chat, the news is dropped.
 fn on_ui(app: &Weak<App>, stop: &Arc<AtomicBool>, f: impl FnOnce(&App, &mut State) + Send + 'static) {
     let (app, stop) = (app.clone(), stop.clone());
     let _ = slint::invoke_from_event_loop(move || {
@@ -309,7 +311,8 @@ fn main() -> Result<(), slint::PlatformError> {
         let _ = std::process::Command::new("explorer").arg(dir).spawn();
     });
 
-    // `--empty`, `--settings` and `--view` pick the screen, for screenshots.
+    // `--demo` needs no AI and writes nothing.
+    // `--empty`, `--settings` and `--view` are there to pose for screenshots.
     if flag("--demo") && !flag("--empty") {
         let demo: Vec<model::Model> = serde_json::from_str(include_str!("demo.json")).expect("demo.json");
         STATE.with_borrow_mut(|s| {

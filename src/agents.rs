@@ -16,7 +16,6 @@ pub struct Api {
 #[serde(default)]
 pub struct Order {
     pub brief: String,
-    /// one short description per model to build
     pub models: Vec<String>,
 }
 
@@ -35,6 +34,7 @@ Pet body spans x -2..2, y 1..4.8, z -1.9..1.9 (front is +z); \"parts\" may add a
 For anything else: {\"name\":str,\"kind\":\"object\",\"parts\":[{\"pos\":[x,y,z],\"size\":[w,h,d],\"color\":\"#rrggbb\"}]} \
 with y up, ground at y=0, pos = minimum corner, 10 to 60 chunky boxes, recognisable silhouette, front facing +z.";
 
+/// Speaks "OpenAI", which is what everyone speaks now, Ollama included.
 fn chat(api: &Api, messages: &[Value]) -> Result<String, String> {
     let url = format!("{}/chat/completions", api.url.trim().trim_end_matches('/'));
     let mut req = ureq::post(&url).timeout(Duration::from_secs(300));
@@ -53,7 +53,7 @@ fn message(role: &str, content: &str) -> Value {
     json!({ "role": role, "content": content })
 }
 
-/// Splits a reply into what the user reads and what the subagents must do.
+/// Separates the small talk from the shopping list.
 pub fn split_order(reply: &str) -> (String, Option<Order>) {
     let Some(start) = reply.find("```studify") else { return (reply.trim().into(), None) };
     let order = model::json_span(&reply[start..]).and_then(|j| serde_json::from_str::<Order>(j).ok());
@@ -70,7 +70,7 @@ pub fn talk(api: &Api, history: &[(bool, String)]) -> Result<String, String> {
     chat(api, &messages)
 }
 
-/// One retry: the subagent gets its bad reply and the reason it was refused.
+/// Small models love to chat instead of sending JSON. They get one second chance, not three.
 fn build_one(api: &Api, brief: &str, idea: &str) -> Result<Model, String> {
     let mut messages = vec![message("system", BUILDER), message("user", &format!("Set brief: {brief}\nBuild: {idea}"))];
     let reply = chat(api, &messages)?;
@@ -81,6 +81,7 @@ fn build_one(api: &Api, brief: &str, idea: &str) -> Result<Model, String> {
     })
 }
 
+/// Blocks for a while, so keep it off the UI thread unless you enjoy frozen windows.
 pub fn build_all(api: &Api, order: &Order, workers: usize, stop: &AtomicBool, on_result: impl Fn(Result<Model, String>) + Sync) {
     let queue = Mutex::new(order.models.iter().rev().collect::<Vec<_>>());
     std::thread::scope(|s| {
@@ -121,7 +122,7 @@ mod tests {
                 let content = if body.contains("You are Studify") {
                     "Sure!\n```studify\n{\"brief\":\"sea\",\"models\":[\"crab\",\"eel\"]}\n```"
                 } else if !body.contains("Your reply was rejected") {
-                    "sorry" // every first build fails, so the retry must work
+                    "sorry" // the fake model is rude on purpose, so the retry gets tested
                 } else {
                     "{\"name\":\"x\",\"kind\":\"pet\"}"
                 };

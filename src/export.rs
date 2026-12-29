@@ -1,6 +1,6 @@
 use crate::geo::Solid;
 
-/// Names come from an LLM: keep only harmless characters.
+/// These names come from an LLM and end up as file names. Trust, but filter.
 pub fn safe_name(name: &str) -> String {
     let s: String = name.chars().filter(|c| c.is_alphanumeric() || *c == ' ' || *c == '-').take(40).collect();
     if s.trim().is_empty() { "model".into() } else { s.trim().into() }
