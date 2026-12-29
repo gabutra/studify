@@ -1,6 +1,8 @@
-//! One planner call lists the ideas, then worker threads ("subagents") build them.
 use crate::model::{self, Model};
-use std::sync::{Arc, Mutex};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
 use std::time::Duration;
 
 #[derive(Clone)]
@@ -10,54 +12,83 @@ pub struct Api {
     pub key: String,
 }
 
-const BUILDER: &str = "You build toy models out of boxes on a stud grid, y is up, the ground is y=0. \
-Reply with JSON only: {\"name\":string,\"parts\":[{\"pos\":[x,y,z],\"size\":[w,h,d],\"color\":[r,g,b]}]}. \
-pos is the minimum corner. Use integers, 8 to 60 parts, a recognizable silhouette, eyes facing +z.";
+#[derive(Deserialize, Debug, Default)]
+#[serde(default)]
+pub struct Order {
+    pub brief: String,
+    pub models: Vec<String>,
+}
+
+const CHAT: &str = "You are Studify, an assistant that designs sets of stud-style Roblox models (cube pets and voxel props). \
+Chat naturally, in the user's language, briefly. When the user asks you to create or redo models, end your reply with a block:\n\
+```studify\n{\"brief\":\"theme, palette and style rules every model must follow\",\"models\":[\"one short description per model\"]}\n```\n\
+List exactly as many models as asked, all distinct (at most 100). Without a creation request, do not add the block.";
+
+const BUILDER: &str = "Design ONE model. Reply with JSON only.\n\
+For an animal or creature pet: {\"name\":str,\"kind\":\"pet\",\"body\":\"#rrggbb\",\"accent\":\"#rrggbb\",\"belly\":\"#rrggbb\",\"eye_color\":\"#rrggbb\",\
+\"ears\":\"none|bunny|pointed|round|floppy\",\"horns\":\"none|small|big\",\"wings\":\"none|small|big\",\"tail\":\"none|stub|long|fox|nine\",\
+\"crest\":\"none|spikes|crown|flower\",\"eyes\":\"cute|fierce\",\"mouth\":\"cat|fangs|beak\",\"cheeks\":bool,\"eye_patches\":bool,\"collar\":bool,\"parts\":[]}\n\
+Choose features that make the animal recognisable in one second. Bright saturated colours, strong contrast between body and accent. \
+Common pets are simple; rare ones get horns, wings, crest, collar.\n\
+Pet body spans x -2..2, y 1..4.8, z -1.9..1.9 (front is +z); \"parts\" may add a few extra boxes.\n\
+For anything else: {\"name\":str,\"kind\":\"object\",\"parts\":[{\"pos\":[x,y,z],\"size\":[w,h,d],\"color\":\"#rrggbb\"}]} \
+with y up, ground at y=0, pos = minimum corner, 10 to 60 chunky boxes, recognisable silhouette, front facing +z.";
 
 /// Any OpenAI-compatible endpoint: Ollama, LM Studio, llama.cpp, or a hosted API with a key.
-fn chat(api: &Api, system: &str, user: &str) -> Result<String, String> {
-    let url = format!("{}/chat/completions", api.url.trim_end_matches('/'));
+fn chat(api: &Api, messages: &[Value]) -> Result<String, String> {
+    let url = format!("{}/chat/completions", api.url.trim().trim_end_matches('/'));
     let mut req = ureq::post(&url).timeout(Duration::from_secs(300));
     if !api.key.is_empty() {
-        req = req.set("Authorization", &format!("Bearer {}", api.key));
+        req = req.set("Authorization", &format!("Bearer {}", api.key.trim()));
     }
-    let body = serde_json::json!({ "model": api.model, "messages": [
-        { "role": "system", "content": system },
-        { "role": "user", "content": user },
-    ]});
-    let reply: serde_json::Value = req.send_json(body).map_err(|e| e.to_string())?.into_json().map_err(|e| e.to_string())?;
+    let body = json!({ "model": api.model.trim(), "messages": messages });
+    let reply: Value = req.send_json(body).map_err(|e| match e {
+        ureq::Error::Status(code, r) => format!("HTTP {code}: {}", r.into_string().unwrap_or_default().chars().take(200).collect::<String>()),
+        e => e.to_string(),
+    })?.into_json().map_err(|e| e.to_string())?;
     reply["choices"][0]["message"]["content"].as_str().map(str::to_owned).ok_or_else(|| "empty reply".into())
 }
 
-/// One retry: the model gets its bad reply and the reason it was refused.
-fn build(api: &Api, user: &str) -> Result<Model, String> {
-    let reply = chat(api, BUILDER, user)?;
+fn message(role: &str, content: &str) -> Value {
+    json!({ "role": role, "content": content })
+}
+
+pub fn split_order(reply: &str) -> (String, Option<Order>) {
+    let Some(start) = reply.find("```studify") else { return (reply.trim().into(), None) };
+    let order = model::json_span(&reply[start..]).and_then(|j| serde_json::from_str::<Order>(j).ok());
+    let order = order.map(|mut o| {
+        o.models.truncate(100);
+        o
+    });
+    (reply[..start].trim().into(), order.filter(|o| !o.models.is_empty()))
+}
+
+pub fn talk(api: &Api, history: &[(bool, String)]) -> Result<String, String> {
+    let mut messages = vec![message("system", CHAT)];
+    messages.extend(history.iter().map(|(user, text)| message(if *user { "user" } else { "assistant" }, text)));
+    chat(api, &messages)
+}
+
+/// One retry: the subagent gets its bad reply and the reason it was refused.
+fn build_one(api: &Api, brief: &str, idea: &str) -> Result<Model, String> {
+    let mut messages = vec![message("system", BUILDER), message("user", &format!("Set brief: {brief}\nBuild: {idea}"))];
+    let reply = chat(api, &messages)?;
     model::parse(&reply).or_else(|e| {
-        let again = format!("{user}\nYour reply was rejected: {e}\nPrevious reply:\n{reply}\nSend corrected JSON only.");
-        model::parse(&chat(api, BUILDER, &again)?)
+        messages.push(message("assistant", &reply));
+        messages.push(message("user", &format!("Your reply was rejected: {e}. Send corrected JSON only.")));
+        model::parse(&chat(api, &messages)?)
     })
 }
 
-/// Blocking: call it off the UI thread. `on_result` runs once per idea.
-pub fn run(api: Api, request: String, count: usize, on_result: impl Fn(Result<Model, String>) + Send + Sync) {
-    let plan = chat(
-        &api,
-        "Reply with a JSON array of distinct short model ideas and nothing else.",
-        &format!("Request: {request}\nGive exactly {count} ideas."),
-    )
-    .and_then(|r| serde_json::from_str::<Vec<String>>(model::json_span(&r, '[', ']')?).map_err(|e| e.to_string()));
-    let mut ideas = match plan {
-        Ok(v) => v,
-        Err(e) => return on_result(Err(format!("planner: {e}"))),
-    };
-    ideas.truncate(count);
-    let queue = Arc::new(Mutex::new(ideas));
+pub fn build_all(api: &Api, order: &Order, workers: usize, stop: &AtomicBool, on_result: impl Fn(Result<Model, String>) + Sync) {
+    let queue = Mutex::new(order.models.iter().rev().collect::<Vec<_>>());
     std::thread::scope(|s| {
-        for _ in 0..4 {
-            s.spawn(|| loop {
-                let Some(idea) = queue.lock().unwrap().pop() else { break };
-                let user = format!("Overall request: {request}\nBuild this one: {idea}");
-                on_result(build(&api, &user).map_err(|e| format!("{idea}: {e}")));
+        for _ in 0..workers.clamp(1, 16) {
+            s.spawn(|| {
+                while !stop.load(Ordering::Relaxed) {
+                    let Some(idea) = queue.lock().unwrap().pop() else { break };
+                    on_result(build_one(api, &order.brief, idea).map_err(|e| format!("{idea}: {e}")));
+                }
             });
         }
     });
@@ -69,9 +100,9 @@ mod tests {
     use std::io::{BufRead, BufReader, Read, Write};
 
     #[test]
-    fn planner_then_workers_against_a_fake_server() {
+    fn chat_then_subagents_against_a_fake_server() {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let url = format!("http://{}/v1", listener.local_addr().unwrap());
+        let api = Api { url: format!("http://{}/v1", listener.local_addr().unwrap()), model: "m".into(), key: String::new() };
         std::thread::spawn(move || {
             for stream in listener.incoming() {
                 let mut stream = stream.unwrap();
@@ -86,23 +117,25 @@ mod tests {
                 let mut body = vec![0; length];
                 reader.read_exact(&mut body).unwrap();
                 let body = String::from_utf8_lossy(&body);
-                let content = if body.contains("distinct short model ideas") {
-                    r#"["crab","eel"]"#
+                let content = if body.contains("You are Studify") {
+                    "Sure!\n```studify\n{\"brief\":\"sea\",\"models\":[\"crab\",\"eel\"]}\n```"
                 } else if !body.contains("Your reply was rejected") {
                     "sorry" // every first build fails, so the retry must work
                 } else {
-                    r#"{"name":"x","parts":[{"pos":[0,0,0],"size":[1,1,1],"color":[1,2,3]}]}"#
+                    "{\"name\":\"x\",\"kind\":\"pet\"}"
                 };
-                let reply = serde_json::json!({"choices":[{"message":{"content":content}}]}).to_string();
+                let reply = json!({"choices":[{"message":{"content":content}}]}).to_string();
                 write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}", reply.len()).unwrap();
             }
         });
+        let (text, order) = split_order(&talk(&api, &[(true, "2 sea pets".into())]).unwrap());
+        assert_eq!(text, "Sure!");
         let built = Mutex::new(0);
-        let api = Api { url, model: "m".into(), key: String::new() };
-        run(api, "sea".into(), 2, |r| {
+        build_all(&api, &order.unwrap(), 4, &AtomicBool::new(false), |r| {
             r.unwrap();
             *built.lock().unwrap() += 1;
         });
         assert_eq!(*built.lock().unwrap(), 2);
+        assert!(split_order("just chatting").1.is_none());
     }
 }

@@ -1,141 +1,330 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-
 mod agents;
 mod export;
+mod geo;
 mod model;
 mod render;
+mod ui;
 
-use slint::{Model as _, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel};
+use agents::{Api, Order};
+use serde::{Deserialize, Serialize};
+use slint::{Image, Model as _, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel, Weak};
+use std::path::PathBuf;
 use std::rc::Rc;
+use ui::{App, Card, Msg};
+use slint::ComponentHandle;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::Arc;
 
-slint::slint! {
-    import { Button, LineEdit, ScrollView } from "std-widgets.slint";
+#[derive(Serialize, Deserialize, Default)]
+struct Settings {
+    url: String,
+    model: String,
+    key: String,
+}
 
-    export struct Card { title: string, preview: image }
+#[derive(Serialize, Deserialize, Default)]
+struct SavedMsg {
+    user: bool,
+    text: String,
+    models: Vec<model::Model>,
+}
 
-    component Field inherits VerticalLayout {
-        in property <string> label;
-        in property <bool> password;
-        in-out property <string> text;
-        spacing: 4px;
-        Text { text: label; color: #8b92a1; }
-        LineEdit { text <=> root.text; input-type: password ? InputType.password : InputType.text; }
+#[derive(Serialize, Deserialize, Default)]
+struct Chat {
+    title: String,
+    history: Vec<(bool, String)>,
+    /// what the user sees; previews are re-rendered from the models
+    shown: Vec<SavedMsg>,
+}
+
+#[derive(Default)]
+struct State {
+    chats: Vec<Chat>,
+    current: Option<usize>,
+    messages: Rc<VecModel<Msg>>,
+    titles: Rc<VecModel<slint::SharedString>>,
+    read_only: bool,
+}
+
+thread_local! {
+    static STATE: std::cell::RefCell<State> = std::cell::RefCell::new(State::default());
+}
+
+const SIZE: usize = 480;
+
+fn data_dir() -> PathBuf {
+    PathBuf::from(std::env::var_os("APPDATA").unwrap_or_else(|| ".".into())).join("Studify")
+}
+
+fn output_dir() -> PathBuf {
+    std::env::var_os("USERPROFILE").map_or_else(|| ".".into(), PathBuf::from).join("Documents").join("Studify")
+}
+
+/// Highest "NNN name" already on disk, so a new launch never overwrites a model.
+fn last_saved() -> usize {
+    let entries = std::fs::read_dir(output_dir()).into_iter().flatten().flatten();
+    entries.filter_map(|e| e.file_name().to_string_lossy().split(' ').next()?.parse().ok()).max().unwrap_or(0)
+}
+
+fn save(index: usize, m: &model::Model) -> std::io::Result<()> {
+    let file = format!("{index:03} {}", export::safe_name(&m.name));
+    let (obj, mtl) = export::obj(&geo::build(m), &format!("{file}.mtl"));
+    let dir = output_dir();
+    std::fs::create_dir_all(&dir)?;
+    std::fs::write(dir.join(format!("{file}.obj")), obj)?;
+    std::fs::write(dir.join(format!("{file}.mtl")), mtl)
+}
+
+fn draw(m: &model::Model) -> Vec<u8> {
+    render::render(&geo::build(m), SIZE)
+}
+
+fn card(name: &str, pixels: &[u8]) -> Card {
+    let buffer = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(pixels, SIZE as u32, SIZE as u32);
+    Card { name: export::safe_name(name).into(), preview: Image::from_rgba8(buffer) }
+}
+
+fn row(msg: &SavedMsg) -> Msg {
+    let cards: Vec<Card> = msg.models.iter().map(|m| card(&m.name, &draw(m))).collect();
+    Msg { user: msg.user, text: msg.text.as_str().into(), cards: ModelRc::new(VecModel::from(cards)) }
+}
+
+impl State {
+    fn chat(&mut self) -> &mut Chat {
+        let i = *self.current.get_or_insert_with(|| {
+            self.chats.insert(0, Chat::default());
+            0
+        });
+        &mut self.chats[i]
     }
 
-    export component App inherits Window {
-        title: "Studify";
-        preferred-width: 1000px;
-        preferred-height: 680px;
-        background: #15171c;
-        in-out property <string> request: "pets, deep sea theme";
-        in-out property <string> count: "12";
-        in-out property <string> url;
-        in-out property <string> model-name;
-        in-out property <string> key;
-        in property <string> status;
-        in property <bool> busy;
-        in property <[Card]> cards;
-        callback generate(int);
+    fn say(&mut self, user: bool, text: &str) -> usize {
+        let chat = self.chat();
+        if chat.title.is_empty() {
+            chat.title = text.chars().take(40).collect();
+        }
+        let msg = SavedMsg { user, text: text.into(), models: Vec::new() };
+        self.messages.push(row(&msg));
+        self.chat().shown.push(msg);
+        self.messages.row_count() - 1
+    }
 
-        HorizontalLayout {
-            Rectangle {
-                width: 300px;
-                background: #1f222a;
-                VerticalLayout {
-                    padding: 20px;
-                    spacing: 10px;
-                    alignment: start;
-                    Text { text: "Studify"; font-size: 28px; font-weight: 700; color: #5fd068; }
-                    Field { label: "Request"; text <=> root.request; }
-                    Field { label: "How many"; text <=> root.count; }
-                    Field { label: "API URL"; text <=> root.url; }
-                    Field { label: "Model"; text <=> root.model-name; }
-                    Field { label: "API key (empty for local)"; password: true; text <=> root.key; }
-                    Button { text: "Try one sample"; enabled: !busy; clicked => { generate(1); } }
-                    Button { text: "Generate all"; primary: true; enabled: !busy; clicked => { generate(root.count.is-float() ? root.count.to-float() : 1); } }
-                    Text { text: root.status; color: #8b92a1; wrap: word-wrap; }
-                }
-            }
-            ScrollView {
-                content-height: (ceil(cards.length / max(1, floor(self.visible-width / 200px))) * 220px) + 20px;
-                for card[i] in cards: Rectangle {
-                    property <int> columns: max(1, floor(parent.width / 200px));
-                    x: 12px + mod(i, columns) * 200px;
-                    y: 12px + floor(i / columns) * 220px;
-                    width: 188px;
-                    height: 208px;
-                    background: #1f222a;
-                    border-radius: 12px;
-                    Image { y: 6px; x: 6px; width: 176px; height: 176px; source: card.preview; }
-                    Text { y: 184px; width: parent.width; horizontal-alignment: center; text: card.title; color: #eceef2; overflow: elide; }
-                }
-            }
+    fn add_model(&mut self, at: usize, m: model::Model, pixels: &[u8]) {
+        if let Some(msg) = self.messages.row_data(at) {
+            msg.cards.as_any().downcast_ref::<VecModel<Card>>().unwrap().push(card(&m.name, pixels));
+            self.chat().shown[at].models.push(m);
         }
     }
+
+    fn persist(&self, app: &App) {
+        self.titles.set_vec(self.chats.iter().map(|c| c.title.as_str().into()).collect::<Vec<_>>());
+        app.set_current_chat(self.current.map_or(-1, |i| i as i32));
+        if !self.read_only {
+            let dir = data_dir();
+            let _ = std::fs::create_dir_all(&dir)
+                .and_then(|_| std::fs::write(dir.join("chats.json"), serde_json::to_string(&self.chats).unwrap_or_default()));
+        }
+    }
+
+    fn open(&mut self, chat: Option<usize>, app: &App) {
+        self.current = chat;
+        let rows = chat.map(|i| self.chats[i].shown.iter().map(row).collect()).unwrap_or_default();
+        self.messages.set_vec(rows);
+        app.set_viewing_msg(-1);
+        app.set_busy(false);
+        app.set_status("".into());
+        self.persist(app);
+    }
 }
 
-const PREVIEW: usize = 256;
-
-fn card(m: &model::Model) -> Card {
-    let buffer = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(&render::render(m, PREVIEW), PREVIEW as u32, PREVIEW as u32);
-    Card { title: m.name.as_str().into(), preview: slint::Image::from_rgba8(buffer) }
+/// Runs on the UI thread, and only if the work was not stopped or left behind.
+fn on_ui(app: &Weak<App>, stop: &Arc<AtomicBool>, f: impl FnOnce(&App, &mut State) + Send + 'static) {
+    let (app, stop) = (app.clone(), stop.clone());
+    let _ = slint::invoke_from_event_loop(move || {
+        if let Some(app) = app.upgrade() {
+            if !stop.load(Ordering::Relaxed) {
+                STATE.with_borrow_mut(|s| f(&app, s));
+            }
+        }
+    });
 }
 
-fn save(m: &model::Model, index: usize) -> std::io::Result<()> {
-    std::fs::create_dir_all("studify-export")?;
-    std::fs::write(format!("studify-export/{index:03} {}.luau", export::safe_name(&m.name)), export::luau(m))
+fn work(app: Weak<App>, api: Api, history: Vec<(bool, String)>, stop: Arc<AtomicBool>, saved: Arc<AtomicUsize>) {
+    let finish = |app: &App, s: &mut State| {
+        app.set_busy(false);
+        app.set_status("".into());
+        s.persist(app);
+    };
+    let reply = match agents::talk(&api, &history) {
+        Ok(r) => r,
+        Err(e) => {
+            return on_ui(&app, &stop, move |app, s| {
+                s.say(false, &format!("I could not reach the model: {e}\nCheck Settings."));
+                finish(app, s);
+            })
+        }
+    };
+    let (text, order) = agents::split_order(&reply);
+    let Some(order) = order else {
+        return on_ui(&app, &stop, move |app, s| {
+            s.chat().history.push((false, text.clone()));
+            s.say(false, &text);
+            finish(app, s);
+        });
+    };
+    let total = order.models.len();
+    let at = Arc::new(AtomicUsize::new(0));
+    let (r, full) = (at.clone(), reply.clone());
+    on_ui(&app, &stop, move |app, s| {
+        s.chat().history.push((false, full));
+        r.store(s.say(false, &text), Ordering::Relaxed);
+        app.set_status(format!("Building {total} models…").into());
+    });
+    let done = AtomicUsize::new(0);
+    agents::build_all(&api, &order, 4, &stop, |result| {
+        let built = result.map(|m| {
+            let written = save(saved.fetch_add(1, Ordering::Relaxed) + 1, &m);
+            let pixels = draw(&m);
+            (m, pixels, written.err())
+        });
+        let n = done.fetch_add(1, Ordering::Relaxed) + 1;
+        let at = at.clone();
+        on_ui(&app, &stop, move |app, s| {
+            match built {
+                Ok((m, pixels, error)) => {
+                    s.add_model(at.load(Ordering::Relaxed), m, &pixels);
+                    if let Some(e) = error {
+                        s.say(false, &format!("Model not saved to disk: {e}"));
+                    }
+                }
+                Err(e) => {
+                    s.say(false, &format!("Failed: {e}"));
+                }
+            }
+            app.set_status(format!("Building models… {n}/{total}").into());
+        });
+    });
+    on_ui(&app, &stop, finish);
 }
 
 fn main() -> Result<(), slint::PlatformError> {
     let app = App::new()?;
-    let env = |k: &str, d: &str| std::env::var(k).unwrap_or_else(|_| d.into());
-    app.set_url(env("STUDIFY_API_URL", "http://localhost:11434/v1").into());
-    app.set_model_name(env("STUDIFY_MODEL", "qwen3:8b").into());
-    app.set_key(env("STUDIFY_API_KEY", "").into());
-    app.set_status("Demo model. Results are saved in studify-export/.".into());
-    let demo = model::parse(include_str!("demo.json")).expect("bundled demo");
-    app.set_cards(ModelRc::new(VecModel::from(vec![card(&demo)])));
+    let flag = |name: &str| std::env::args().any(|a| a == name);
+    STATE.with_borrow_mut(|s| {
+        app.set_messages(s.messages.clone().into());
+        app.set_chats(s.titles.clone().into());
+        s.read_only = flag("--demo");
+        if !s.read_only {
+            let text = std::fs::read_to_string(data_dir().join("chats.json")).unwrap_or_default();
+            s.chats = serde_json::from_str(&text).unwrap_or_default();
+        }
+        s.open(None, &app);
+    });
+
+    let env = |k: &str| std::env::var(k).ok();
+    let stored: Settings = std::fs::read_to_string(data_dir().join("settings.json")).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+    let pick = |name: &str, stored: String, default: &str| env(name).unwrap_or(if stored.is_empty() { default.into() } else { stored });
+    app.set_api_url(pick("STUDIFY_API_URL", stored.url, "http://localhost:11434/v1").into());
+    app.set_api_model(pick("STUDIFY_MODEL", stored.model, "qwen3:8b").into());
+    app.set_api_key(pick("STUDIFY_API_KEY", stored.key, "").into());
+    app.set_model_name(app.get_api_model());
+
+    let stop = Rc::new(std::cell::RefCell::new(Arc::new(AtomicBool::new(false))));
+    let saved = Arc::new(AtomicUsize::new(last_saved()));
+    let halt = |current: &Rc<std::cell::RefCell<Arc<AtomicBool>>>| current.borrow().store(true, Ordering::Relaxed);
 
     let weak = app.as_weak();
-    app.on_generate(move |n| {
+    app.on_save_settings(move || {
         let app = weak.unwrap();
-        let count = n.clamp(1, 200) as usize;
-        let api = agents::Api { url: app.get_url().into(), model: app.get_model_name().into(), key: app.get_key().into() };
-        let request: String = app.get_request().into();
+        app.set_model_name(app.get_api_model());
+        let s = Settings { url: app.get_api_url().into(), model: app.get_api_model().into(), key: app.get_api_key().into() };
+        let dir = data_dir();
+        let written = std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(dir.join("settings.json"), serde_json::to_string(&s).unwrap()));
+        if let Err(e) = written {
+            STATE.with_borrow_mut(|s| s.say(false, &format!("Settings not saved: {e}")));
+        }
+    });
+
+    let (weak, current, counter) = (app.as_weak(), stop.clone(), saved.clone());
+    app.on_send(move || {
+        let app = weak.unwrap();
+        let text = app.get_draft().trim().to_string();
+        if text.is_empty() || app.get_busy() {
+            return;
+        }
+        app.set_draft("".into());
         app.set_busy(true);
-        app.set_status(format!("Planning {count}...").into());
-        app.set_cards(ModelRc::from(Rc::new(VecModel::<Card>::default())));
-        let weak = weak.clone();
-        std::thread::spawn(move || {
-            let ui = weak.clone();
-            agents::run(api, request, count, move |result| {
-                let ui = ui.clone();
-                let _ = slint::invoke_from_event_loop(move || {
-                    let Some(app) = ui.upgrade() else { return };
-                    let cards = app.get_cards();
-                    let cards_vec = cards.as_any().downcast_ref::<VecModel<Card>>().expect("set above");
-                    match result {
-                        Ok(m) => {
-                            let status = match save(&m, cards_vec.row_count() + 1) {
-                                Ok(()) => format!("{} done", cards_vec.row_count() + 1),
-                                Err(e) => format!("could not save: {e}"),
-                            };
-                            cards_vec.push(card(&m));
-                            app.set_status(status.into());
-                        }
-                        Err(e) => {
-                            cards_vec.push(Card { title: format!("Failed: {e}").into(), preview: Default::default() });
-                            app.set_status(e.into());
-                        }
-                    }
-                });
-            });
-            let _ = slint::invoke_from_event_loop(move || {
-                if let Some(app) = weak.upgrade() {
-                    app.set_busy(false);
-                }
-            });
+        app.set_status("Thinking…".into());
+        let history = STATE.with_borrow_mut(|s| {
+            s.say(true, &text);
+            s.chat().history.push((true, text));
+            s.persist(&app);
+            s.chat().history.clone()
+        });
+        let api = Api { url: app.get_api_url().into(), model: app.get_api_model().into(), key: app.get_api_key().into() };
+        let flag = Arc::new(AtomicBool::new(false));
+        *current.borrow_mut() = flag.clone();
+        let (weak, saved) = (app.as_weak(), counter.clone());
+        std::thread::spawn(move || work(weak, api, history, flag, saved));
+    });
+
+    let (weak, current) = (app.as_weak(), stop.clone());
+    app.on_stop(move || {
+        halt(&current);
+        let app = weak.unwrap();
+        app.set_busy(false);
+        app.set_status("Stopped.".into());
+        STATE.with_borrow(|s| s.persist(&app));
+    });
+
+    let (weak, current) = (app.as_weak(), stop.clone());
+    app.on_new_chat(move || {
+        halt(&current);
+        STATE.with_borrow_mut(|s| s.open(None, &weak.unwrap()));
+    });
+
+    let (weak, current) = (app.as_weak(), stop.clone());
+    app.on_open_chat(move |i| {
+        let app = weak.unwrap();
+        if app.get_current_chat() != i {
+            halt(&current);
+            STATE.with_borrow_mut(|s| s.open(Some(i as usize), &app));
+        }
+    });
+
+    let (weak, current) = (app.as_weak(), stop.clone());
+    app.on_delete_chat(move |i| {
+        halt(&current);
+        STATE.with_borrow_mut(|s| {
+            s.chats.remove(i as usize);
+            s.open(None, &weak.unwrap());
         });
     });
+
+    app.on_open_folder(|| {
+        let dir = output_dir();
+        let _ = std::fs::create_dir_all(&dir);
+        let _ = std::process::Command::new("explorer").arg(dir).spawn();
+    });
+
+    if flag("--demo") && !flag("--empty") {
+        let demo: Vec<model::Model> = serde_json::from_str(include_str!("demo.json")).expect("demo.json");
+        STATE.with_borrow_mut(|s| {
+            s.say(true, "Make me six pets for my zones: sakura, crystal cave, bamboo, garden, volcano and glacier.");
+            let at = s.say(false, "Here they are. Sample models built by the kit, no AI involved.");
+            for m in demo {
+                let pixels = draw(&m);
+                s.add_model(at, m, &pixels);
+            }
+            s.persist(&app);
+        });
+    }
+    app.set_settings(flag("--settings"));
+    if flag("--view") {
+        app.set_viewing_card(1);
+        app.set_viewing_msg(1);
+    }
+
     app.run()
 }

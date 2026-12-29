@@ -1,22 +1,19 @@
 # Studify
 
-Ask for a whole set of stud-style models ("75 pets, deep sea theme") and let AI subagents build them, one by one.
-Native Windows app written in Rust, drawn on the CPU (no Electron, no webview).
+A native Windows chat app that builds stud-style Roblox models: cube pets and blocky props.
+Rust + Slint, drawn entirely by the CPU. No Electron, no GPU.
 
-![Studify](docs/screenshot.png)
+![screenshot](docs/screenshot.png)
 
-- Works with any OpenAI-compatible endpoint: a local one (Ollama, LM Studio, llama.cpp) or a hosted one with your API key.
-- Each model is saved in `studify-export/` as a Luau script: paste it in the Roblox Studio command bar.
-- **Try one sample** first, then **Generate all**.
+## Use
 
-The API key stays in memory and is only sent to the URL you typed.
-You can prefill `STUDIFY_API_URL`, `STUDIFY_MODEL`, `STUDIFY_API_KEY`.
+1. `cargo run --release` (`-- --demo` shows three built-in pets with no AI model).
+2. **Settings**: pick an OpenAI-compatible API (Ollama, LM Studio, llama.cpp or hosted), model name, key if needed.
+3. Chat: say how many models, the theme, the style. Ctrl+Enter sends.
 
-## Build
+Models are saved to `Documents\Studify` as OBJ + MTL (import with Studio's 3D Importer).
+Studs are drawn in the app's preview only: in Studio, set the parts to Plastic with a studs MaterialVariant.
 
-    cargo run --release
-    cargo test --release
+Settings, including the key in plain text, are stored in `%APPDATA%\Studify\settings.json`.
 
-`index.html` is the design mockup (https://gabutra.github.io/studify/), not the app.
-
-Built with AI assistance. MIT license.
+MIT license.
