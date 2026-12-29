@@ -16,6 +16,7 @@ pub struct Api {
 #[serde(default)]
 pub struct Order {
     pub brief: String,
+    /// one short description per model to build
     pub models: Vec<String>,
 }
 
@@ -34,7 +35,6 @@ Pet body spans x -2..2, y 1..4.8, z -1.9..1.9 (front is +z); \"parts\" may add a
 For anything else: {\"name\":str,\"kind\":\"object\",\"parts\":[{\"pos\":[x,y,z],\"size\":[w,h,d],\"color\":\"#rrggbb\"}]} \
 with y up, ground at y=0, pos = minimum corner, 10 to 60 chunky boxes, recognisable silhouette, front facing +z.";
 
-/// Any OpenAI-compatible endpoint: Ollama, LM Studio, llama.cpp, or a hosted API with a key.
 fn chat(api: &Api, messages: &[Value]) -> Result<String, String> {
     let url = format!("{}/chat/completions", api.url.trim().trim_end_matches('/'));
     let mut req = ureq::post(&url).timeout(Duration::from_secs(300));
@@ -53,6 +53,7 @@ fn message(role: &str, content: &str) -> Value {
     json!({ "role": role, "content": content })
 }
 
+/// Splits a reply into what the user reads and what the subagents must do.
 pub fn split_order(reply: &str) -> (String, Option<Order>) {
     let Some(start) = reply.find("```studify") else { return (reply.trim().into(), None) };
     let order = model::json_span(&reply[start..]).and_then(|j| serde_json::from_str::<Order>(j).ok());

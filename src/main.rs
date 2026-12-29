@@ -6,7 +6,7 @@ mod model;
 mod render;
 mod ui;
 
-use agents::{Api, Order};
+use agents::Api;
 use serde::{Deserialize, Serialize};
 use slint::{Image, Model as _, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel, Weak};
 use std::path::PathBuf;
@@ -33,11 +33,12 @@ struct SavedMsg {
 #[derive(Serialize, Deserialize, Default)]
 struct Chat {
     title: String,
+    /// what the LLM sees, order blocks included
     history: Vec<(bool, String)>,
-    /// what the user sees; previews are re-rendered from the models
     shown: Vec<SavedMsg>,
 }
 
+/// Newest chat first. `current == None` is an empty, not yet saved chat.
 #[derive(Default)]
 struct State {
     chats: Vec<Chat>,
@@ -61,7 +62,6 @@ fn output_dir() -> PathBuf {
     std::env::var_os("USERPROFILE").map_or_else(|| ".".into(), PathBuf::from).join("Documents").join("Studify")
 }
 
-/// Highest "NNN name" already on disk, so a new launch never overwrites a model.
 fn last_saved() -> usize {
     let entries = std::fs::read_dir(output_dir()).into_iter().flatten().flatten();
     entries.filter_map(|e| e.file_name().to_string_lossy().split(' ').next()?.parse().ok()).max().unwrap_or(0)
@@ -99,6 +99,7 @@ impl State {
         &mut self.chats[i]
     }
 
+    /// Adds a message to the current chat and returns its row.
     fn say(&mut self, user: bool, text: &str) -> usize {
         let chat = self.chat();
         if chat.title.is_empty() {
@@ -129,7 +130,7 @@ impl State {
 
     fn open(&mut self, chat: Option<usize>, app: &App) {
         self.current = chat;
-        let rows = chat.map(|i| self.chats[i].shown.iter().map(row).collect()).unwrap_or_default();
+        let rows: Vec<Msg> = chat.map(|i| self.chats[i].shown.iter().map(row).collect()).unwrap_or_default();
         self.messages.set_vec(rows);
         app.set_viewing_msg(-1);
         app.set_busy(false);
@@ -308,6 +309,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let _ = std::process::Command::new("explorer").arg(dir).spawn();
     });
 
+    // `--empty`, `--settings` and `--view` pick the screen, for screenshots.
     if flag("--demo") && !flag("--empty") {
         let demo: Vec<model::Model> = serde_json::from_str(include_str!("demo.json")).expect("demo.json");
         STATE.with_borrow_mut(|s| {

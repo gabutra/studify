@@ -1,4 +1,3 @@
-//! What the LLM describes. The code, not the LLM, owns the shapes.
 use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -12,6 +11,7 @@ pub struct Part {
 #[serde(default)]
 pub struct Model {
     pub name: String,
+    /// "pet" (built by the kit) or "object" (built from `parts` only)
     pub kind: String,
     pub body: String,
     pub accent: String,
@@ -38,7 +38,6 @@ pub fn hex(s: &str, fallback: [u8; 3]) -> [u8; 3] {
     }
 }
 
-/// LLM replies often wrap JSON in prose or code fences: keep the outermost braces.
 pub fn json_span(text: &str) -> Option<&str> {
     let (a, b) = (text.find('{')?, text.rfind('}')?);
     (a < b).then(|| &text[a..=b])

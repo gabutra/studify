@@ -1,3 +1,4 @@
+//! The window. Direction: a toy maker's bench, light paper, brick red for the one action.
 slint::slint! {
     #[edition = "1.19"]
     import { ScrollView, Palette } from "std-widgets.slint";
@@ -24,7 +25,6 @@ slint::slint! {
         stroke: T.ink; stroke-width: 1.7px; stroke-line-cap: round; fill: transparent;
     }
 
-    // the logo: one brick with two studs
     component Brick inherits Rectangle {
         width: 26px; height: 24px;
         Rectangle { x: 4px; y: 0; width: 7px; height: 7px; border-radius: 2px; background: T.accent; }
@@ -173,7 +173,7 @@ slint::slint! {
                     Row { label: "New chat"; icon: "M 12 5 L 12 19 M 5 12 L 19 12"; clicked => { root.new-chat(); root.settings = false; } }
                     Row { label: "Models folder"; icon: "M 3 6 L 9 6 L 11 8 L 21 8 L 21 19 L 3 19 Z"; clicked => { root.open-folder(); } }
                     Rectangle { height: 14px; }
-                    if root.chats.length > 0: Text { text: "Recent"; color: T.soft; font-size: 12px; x: 10px; }
+                    if root.chats.length > 0: HorizontalLayout { padding-left: 10px; Text { text: "Recent"; color: T.soft; font-size: 12px; } }
                     ScrollView {
                         vertical-stretch: 1;
                         VerticalLayout {
@@ -195,7 +195,7 @@ slint::slint! {
                         icon: "M 4 7 L 14 7 M 18 7 L 20 7 M 4 17 L 6 17 M 10 17 L 20 17 M 16 5 L 16 9 M 8 15 L 8 19";
                         clicked => { root.settings = true; }
                     }
-                    Text { text: root.model-name; color: T.soft; font-size: 12px; x: 10px; overflow: elide; }
+                    HorizontalLayout { padding-left: 10px; Text { text: root.model-name; color: T.soft; font-size: 12px; overflow: elide; } }
                 }
             }
 
@@ -205,10 +205,8 @@ slint::slint! {
 
                 if main.empty: Rectangle {
                     VerticalLayout {
-                        alignment: center; spacing: 22px;
-                        padding-left: (main.width - main.column) / 2;
-                        padding-right: (main.width - main.column) / 2;
-                        padding-bottom: 60px;
+                        x: (parent.width - self.width) / 2; width: main.column;
+                        alignment: center; spacing: 22px; padding-bottom: 60px;
                         Text { text: "What are we building today?"; color: T.ink; font-family: T.title; font-size: 34px; horizontal-alignment: center; }
                         Composer { draft <=> root.draft; busy: root.busy; send => { root.send(); } stop => { root.stop(); } }
                         HorizontalLayout {
@@ -224,6 +222,7 @@ slint::slint! {
                     padding-bottom: 16px;
                     list := ScrollView {
                         content-height: max(self.visible-height, thread.preferred-height);
+                        // keep the newest message in view
                         changed content-height => { self.content-y = self.visible-height - self.content-height; }
                         thread := VerticalLayout {
                             width: list.visible-width;
@@ -269,22 +268,20 @@ slint::slint! {
                                     }
                                 }
                             }
-                            if root.status != "": Text { x: (parent.width - main.column) / 2 + 40px; text: root.status; color: T.soft; font-size: 13px; }
+                            if root.status != "": HorizontalLayout { padding-left: 40px; Text { text: root.status; color: T.soft; font-size: 13px; } }
                         }
                     }
-                    HorizontalLayout {
-                        padding-left: (main.width - main.column) / 2;
-                        padding-right: (main.width - main.column) / 2;
-                        Composer { draft <=> root.draft; busy: root.busy; send => { root.send(); } stop => { root.stop(); } }
+                    Rectangle {
+                        height: reply.height;
+                        reply := Composer { width: main.column; draft <=> root.draft; busy: root.busy; send => { root.send(); } stop => { root.stop(); } }
                     }
                 }
             }
 
             if root.settings: Rectangle {
                 VerticalLayout {
+                    x: (parent.width - self.width) / 2; width: min(520px, parent.width - 48px);
                     alignment: center; spacing: 16px;
-                    padding-left: max(24px, (parent.width - 520px) / 2);
-                    padding-right: max(24px, (parent.width - 520px) / 2);
                     Text { text: "Connect a model"; color: T.ink; font-family: T.title; font-size: 30px; }
                     Text { text: "Any OpenAI-compatible API, on this computer or hosted."; color: T.soft; wrap: word-wrap; }
                     HorizontalLayout {

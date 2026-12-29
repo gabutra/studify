@@ -1,3 +1,4 @@
+//! Software rasterizer: z-buffer, square studs, thick outline. No GPU.
 use crate::geo::{cross, dot, norm, sub, Solid, V};
 
 const SS: usize = 2; // supersampling

@@ -5,8 +5,8 @@ pub type V = [f32; 3];
 pub struct Solid {
     pub faces: Vec<Vec<V>>,
     pub color: [u8; 3],
+    /// stud relief on the faces
     pub studs: bool,
-    /// flat stickers (face) ignore lighting
     pub lit: bool,
 }
 
@@ -19,6 +19,7 @@ fn solid(faces: Vec<Vec<V>>, color: [u8; 3]) -> Solid {
     Solid { faces, color, studs: true, lit: true }
 }
 
+/// Box with chamfered edges: `c` is the chamfer size.
 fn block(center: V, size: V, c: f32, color: [u8; 3]) -> Solid {
     let h = [size[0] / 2.0, size[1] / 2.0, size[2] / 2.0];
     let c = c.min(h[0]).min(h[1]).min(h[2]) * 0.9;
@@ -35,7 +36,6 @@ fn block(center: V, size: V, c: f32, color: [u8; 3]) -> Solid {
                 pt(k, a)
             }).collect());
         }
-        // the four edges running along axis a
         for (i, j) in ring {
             let k = |t: f32| {
                 let mut k = [0.0; 3];
@@ -55,6 +55,7 @@ fn block(center: V, size: V, c: f32, color: [u8; 3]) -> Solid {
     solid(faces, color)
 }
 
+/// Flat shape in the XY plane, extruded from z0 to z1.
 fn prism(pts: &[(f32, f32)], z0: f32, z1: f32, color: [u8; 3]) -> Solid {
     let at = |z: f32| pts.iter().map(|&(x, y)| [x, y, z]).collect::<Vec<V>>();
     let mut faces = vec![at(z0), at(z1)];
